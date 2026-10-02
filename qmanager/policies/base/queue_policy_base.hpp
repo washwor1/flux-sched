@@ -32,6 +32,13 @@ extern "C" {
 
 #include "resource/reapi/bindings/c++/reapi.hpp"
 #include "qmanager/config/queue_system_defaults.hpp"
+#include "src/common/dftracer_annotation.hpp"
+
+#if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_QMANAGER
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 
 namespace Flux {
 namespace queue_manager {
@@ -862,7 +869,10 @@ class queue_policy_base_t : public resource_model::queue_adapter_base_t {
         int rc = 0;
         bool prev = m_sched_loop_active;
         m_sched_loop_active = active;
+        if (!prev && m_sched_loop_active)
+            sched_loop_span_open ();
         if (prev && !m_sched_loop_active) {
+            sched_loop_span_close ();
             rc = process_provisional_reprio ();
             rc += process_provisional_cancel ();
             process_provisional_reconsider ();
@@ -1204,6 +1214,73 @@ class queue_policy_base_t : public resource_model::queue_adapter_base_t {
         // the upper layer can modify m_pending while iterating the queue
         return m_pending.erase (pending_iter);
     }
+
+    /* One "sched_loop_active" event per scheduling loop, spanning the whole
+     * interval m_sched_loop_active is true: from run_sched_loop() through every
+     * asynchronous match response until the policy clears the flag. A function
+     * annotation cannot cover this, because the loop outlives the call that
+     * starts it. The span closes before the provisional queues are drained, so
+     * its duration is exactly the time the flag was set.
+     *
+     * DFTracer timestamps use the process clock, which under flux-fiction is
+     * the emulated libfaketime clock. "real_ns" carries the real duration:
+     * syscall() goes straight to the kernel, around libfaketime's
+     * clock_gettime interposer. "seq" numbers the loops; "pending" is the
+     * pending-queue size when the loop started.
+     */
+#if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_QMANAGER
+    static int64_t real_monotonic_ns ()
+    {
+        struct timespec ts;
+        if (::syscall (SYS_clock_gettime, CLOCK_MONOTONIC, &ts) != 0)
+            return -1;
+        return static_cast<int64_t> (ts.tv_sec) * 1000000000LL + ts.tv_nsec;
+    }
+
+    void sched_loop_span_open ()
+    {
+        // Emit any span left open first: its metadata strings are reassigned
+        // below, and DFTracer holds pointers to them until the span closes.
+        m_sched_loop_span.reset ();
+        m_sched_loop_seq = std::to_string (++m_sched_loop_cnt);
+        m_sched_loop_pending = std::to_string (m_pending.size ());
+        m_sched_loop_real_ns = "-1";
+        m_sched_loop_real_start = real_monotonic_ns ();
+        m_sched_loop_span.reset (
+            new DFTracer ("sched_loop_active", CPP_LOG_CATEGORY, DF_DATA_EVENT));
+        m_sched_loop_span->update ("comp", "cpu");
+        m_sched_loop_span->update ("seq", m_sched_loop_seq.c_str ());
+        m_sched_loop_span->update ("pending", m_sched_loop_pending.c_str ());
+    }
+
+    void sched_loop_span_close ()
+    {
+        if (!m_sched_loop_span)
+            return;
+        int64_t end = real_monotonic_ns ();
+        if (m_sched_loop_real_start >= 0 && end >= 0)
+            m_sched_loop_real_ns = std::to_string (end - m_sched_loop_real_start);
+        m_sched_loop_span->update ("real_ns", m_sched_loop_real_ns.c_str ());
+        m_sched_loop_span.reset ();
+    }
+
+    // The strings are declared before the span so they are destroyed after it:
+    // a span still open at teardown is emitted by the unique_ptr's destructor,
+    // and that reads these strings.
+    uint64_t m_sched_loop_cnt = 0;
+    int64_t m_sched_loop_real_start = -1;
+    std::string m_sched_loop_seq;
+    std::string m_sched_loop_pending;
+    std::string m_sched_loop_real_ns;
+    std::unique_ptr<DFTracer> m_sched_loop_span;
+#else
+    void sched_loop_span_open ()
+    {
+    }
+    void sched_loop_span_close ()
+    {
+    }
+#endif
 
     bool m_schedulable = false;
     bool m_scheduled = false;
