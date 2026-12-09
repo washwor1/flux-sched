@@ -14,6 +14,10 @@ extern "C" {
 #endif
 }
 
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+
 #include <boost/optional/optional.hpp>
 
 #include "resource/traversers/dfu_impl.hpp"
@@ -602,6 +606,44 @@ done:
     return rc;
 }
 
+// Cancel refresh: after a cancel, reset the dynamic first-match outedge
+// order of the vertices the cancel touched, so a later first-match walk
+// does not follow an order left stale by the canceled allocation.
+// On by default; FLUXION_CANCEL_REFRESH=0 in the environment turns it off
+// (read once per process).
+static bool cancel_refresh_enabled ()
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *e = getenv ("FLUXION_CANCEL_REFRESH");
+        enabled = (e && strcmp (e, "0") == 0) ? 0 : 1;
+    }
+    return enabled == 1;
+}
+
+int dfu_impl_t::refresh_outedges (vtx_t u)
+{
+    int rc = 0;
+    f_out_edg_iterator_t ei, ei_end;
+
+    if (!cancel_refresh_enabled () || m_match->get_stop_on_k_matches () <= 0)
+        return 0;
+
+    auto &outedges = m_graph_db->metadata.by_outedges[u];
+    outedges.clear ();
+    for (tie (ei, ei_end) = out_edges (u, *m_graph); ei != ei_end; ++ei) {
+        vtx_t tgt = target (*ei, *m_graph);
+        (*m_graph)[*ei].idata.set_weight (std::numeric_limits<uint64_t>::max ());
+        auto key = std::make_pair ((*m_graph)[*ei].idata.get_weight (), (*m_graph)[tgt].uniq_id);
+        auto ret = outedges.insert (std::make_pair (key, *ei));
+        if (!ret.second) {
+            errno = ENOMEM;
+            rc = -1;
+        }
+    }
+    return rc;
+}
+
 int dfu_impl_t::cancel_vertex (vtx_t vtx, modify_data_t &mod_data, int64_t jobid)
 {
     int rc = -1;
@@ -949,6 +991,11 @@ int dfu_impl_t::remove (vtx_t root, int64_t jobid)
             rc = -1;
             continue;
         }
+        if (refresh_outedges (vtx) < 0) {
+            m_err_msg += __FUNCTION__;
+            m_err_msg += ": refresh_outedges failed on " + (*m_graph)[vtx].name + ".\n";
+            rc = -1;
+        }
         m_postorder++;
     }
     return rc;
@@ -1054,6 +1101,22 @@ int dfu_impl_t::remove (vtx_t root,
             m_err_msg += ": cancel_vertex failed\n.";
             m_err_msg += (*m_graph)[v.first].name + ".\n";
             return rc;
+        }
+    }
+    for (const auto &rank_root : mod_data.rank_to_root) {
+        if (refresh_outedges (rank_root.second) < 0) {
+            m_err_msg += __FUNCTION__;
+            m_err_msg += ": refresh_outedges failed for rank root ";
+            m_err_msg += (*m_graph)[rank_root.second].name + ".\n";
+            return -1;
+        }
+    }
+    for (const auto &v : parent_counts) {
+        if (refresh_outedges (v.first) < 0) {
+            m_err_msg += __FUNCTION__;
+            m_err_msg += ": refresh_outedges failed for ancestor ";
+            m_err_msg += (*m_graph)[v.first].name + ".\n";
+            return -1;
         }
     }
 
