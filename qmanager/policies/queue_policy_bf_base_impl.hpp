@@ -166,6 +166,8 @@ int queue_policy_bf_base_t<reapi_type>::handle_match_success (flux_jobid_t jobid
 #if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_QMANAGER
     std::string jobid_metadata = std::to_string (jobid);
     std::string status_metadata = status ? status : "";
+    // Start time Fluxion chose: the reserved start for RESERVED, now for ALLOCATED.
+    std::string at_metadata = std::to_string (at);
 #endif
     FLUX_DFT_FN (QMANAGER);
     FLUX_DFT_UPDATE (QMANAGER, "comp", "cpu");
@@ -173,6 +175,7 @@ int queue_policy_bf_base_t<reapi_type>::handle_match_success (flux_jobid_t jobid
 #if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_QMANAGER
     FLUX_DFT_UPDATE (QMANAGER, "jobid", jobid_metadata.c_str ());
     FLUX_DFT_UPDATE (QMANAGER, "match_status", status_metadata.c_str ());
+    FLUX_DFT_UPDATE (QMANAGER, "at", at_metadata.c_str ());
 #endif
     if (!is_sched_loop_active ()) {
         errno = EINVAL;
