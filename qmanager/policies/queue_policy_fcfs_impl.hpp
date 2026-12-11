@@ -97,6 +97,22 @@ int queue_policy_fcfs_t<reapi_type>::handle_match_success (flux_jobid_t jobid,
                                                            int64_t at,
                                                            double ov)
 {
+    // Same span and args as the backfill policies, so a trace reader finds
+    // each job's match and chosen start time under every policy.  DFTracer
+    // retains the value pointers until the span closes: construct the strings
+    // before the span object so they are destroyed after it.
+#if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_QMANAGER
+    std::string jobid_metadata = std::to_string (jobid);
+    std::string status_metadata = status ? status : "";
+    std::string at_metadata = std::to_string (at);
+#endif
+    FLUX_DFT_FN (QMANAGER);
+    FLUX_DFT_UPDATE (QMANAGER, "comp", "cpu");
+#if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_QMANAGER
+    FLUX_DFT_UPDATE (QMANAGER, "jobid", jobid_metadata.c_str ());
+    FLUX_DFT_UPDATE (QMANAGER, "match_status", status_metadata.c_str ());
+    FLUX_DFT_UPDATE (QMANAGER, "at", at_metadata.c_str ());
+#endif
     if (!is_sched_loop_active ()) {
         errno = EINVAL;
         return -1;

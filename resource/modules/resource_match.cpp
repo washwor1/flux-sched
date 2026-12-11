@@ -1600,6 +1600,10 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
     // are destroyed in reverse order, leaving it valid through span teardown.
 #if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_MATCH
     std::string jobid_metadata = std::to_string (jobid);
+    // Filled in only on success, below; declared here for the same lifetime
+    // reason as jobid_metadata.
+    std::string now_metadata;
+    std::string at_metadata;
 #endif
     FLUX_DFT_FN (MATCH);
     FLUX_DFT_UPDATE (MATCH, "comp", "cpu");
@@ -1635,6 +1639,16 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
     }
 
     rsv = (*now != *at) ? true : false;
+#if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_MATCH
+    // A successful match: record the scheduler's notion of now and the start
+    // time it chose (at == now for an allocation, at > now for a reservation).
+    now_metadata = std::to_string (*now);
+    at_metadata = std::to_string (*at);
+    FLUX_DFT_UPDATE (MATCH, "match_op", cmd);
+    FLUX_DFT_UPDATE (MATCH, "now", now_metadata.c_str ());
+    FLUX_DFT_UPDATE (MATCH, "at", at_metadata.c_str ());
+    FLUX_DFT_UPDATE (MATCH, "reserved", rsv ? "true" : "false");
+#endif
     elapsed = std::chrono::system_clock::now () - start;
     *overhead = elapsed.count ();
     update_match_perf (*overhead, jobid, true);
