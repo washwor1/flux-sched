@@ -122,9 +122,15 @@ foreach(test ${ALL_TESTS})
 endforeach()
 
 # LD_PRELOAD shim for t3045: leaves errno set after successful allocations.
-add_library(errno-clobber MODULE errno-clobber/errno_clobber.c)
-set_target_properties(errno-clobber PROPERTIES PREFIX "")
-target_link_libraries(errno-clobber PRIVATE ${CMAKE_DL_LIBS})
+# It forwards to glibc's __libc_malloc and friends; where those do not exist
+# (e.g. musl) it is not built and t3045 skips.
+include(CheckFunctionExists)
+check_function_exists(__libc_malloc HAVE___LIBC_MALLOC)
+if(HAVE___LIBC_MALLOC)
+  add_library(errno-clobber MODULE errno-clobber/errno_clobber.c)
+  set_target_properties(errno-clobber PROPERTIES PREFIX "")
+  target_link_libraries(errno-clobber PRIVATE ${CMAKE_DL_LIBS})
+endif()
 
 add_custom_target(recheck
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}

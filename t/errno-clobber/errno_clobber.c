@@ -1,3 +1,13 @@
+/*****************************************************************************\
+ * Copyright 2026 Lawrence Livermore National Security, LLC
+ * (c.f. AUTHORS, NOTICE.LLNS, LICENSE)
+ *
+ * This file is part of the Flux resource manager framework.
+ * For details, see https://github.com/flux-framework.
+ *
+ * SPDX-License-Identifier: LGPL-3.0
+\*****************************************************************************/
+
 /*  errno_clobber.c - LD_PRELOAD shim that leaves errno set after calls that
  *  SUCCEED, to check that a program does not read errno on a success path.
  *
@@ -22,7 +32,8 @@
  *
  *  The allocator wrappers call glibc's exported __libc_malloc/__libc_calloc/
  *  __libc_realloc, so memory still comes from (and is freed by) glibc, and
- *  no dlsym call is needed on the allocation path.
+ *  no dlsym call is needed on the allocation path. The build skips this
+ *  shim where __libc_malloc does not exist (e.g. musl), and t3045 skips.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
