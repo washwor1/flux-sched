@@ -62,15 +62,6 @@
  *
  * Below its level a tier expands to nothing, so annotated functions compile
  * unchanged and no dftracer symbol is referenced.
- *
- * Enabled annotations preserve errno. The span's constructor and destructor
- * and every update run dftracer code, which may leave errno changed even when
- * it succeeds, and Fluxion reports errors through errno: run_match () returns
- * -1 and its caller reads errno after the function's span has closed. So
- * FLUX_DFT_FN puts a guard on each side of the span object: errno is put back
- * to its entry value after the span opens, and to the value the function body
- * left after the span closes. FLUX_DFT_UPDATE saves and restores it around
- * the update.
  */
 
 #ifndef DFTRACER_ANNOTATION_HPP
@@ -88,60 +79,7 @@
 #define FLUX_DFT_LEVEL_PLANNER 5
 
 #if DFTRACER_ANNOTATION_LEVEL > FLUX_DFT_LEVEL_OFF
-#include <cerrno>
 #include <dftracer/dftracer.h>
-
-namespace Flux {
-namespace dftracer_annotation {
-
-/* errno guards for FLUX_DFT_FN. Declaration order inside the expansion is
- * slot, span, keeper, so construction runs slot -> span -> keeper and
- * destruction runs keeper -> span -> slot:
- *   - slot ctor saves errno at function entry; keeper ctor restores it after
- *     the span constructor ran.
- *   - keeper dtor saves the errno the function body left; slot dtor restores
- *     it after the span destructor ran.
- */
-class errno_slot_t {
-   public:
-    errno_slot_t () : m_errno (errno)
-    {
-    }
-    ~errno_slot_t ()
-    {
-        errno = m_errno;
-    }
-    int m_errno;
-};
-
-class errno_keeper_t {
-   public:
-    explicit errno_keeper_t (errno_slot_t &slot) : m_slot (slot)
-    {
-        errno = m_slot.m_errno;
-    }
-    ~errno_keeper_t ()
-    {
-        m_slot.m_errno = errno;
-    }
-
-   private:
-    errno_slot_t &m_slot;
-};
-
-}  // namespace dftracer_annotation
-}  // namespace Flux
-
-#define FLUX_DFT_FN_ENABLED_()                                      \
-    ::Flux::dftracer_annotation::errno_slot_t flux_dft_errno_slot_; \
-    DFTRACER_CPP_FUNCTION ();                                       \
-    ::Flux::dftracer_annotation::errno_keeper_t flux_dft_errno_keeper_ (flux_dft_errno_slot_)
-#define FLUX_DFT_UPDATE_ENABLED_(key, val)       \
-    do {                                         \
-        int flux_dft_saved_errno_ = errno;       \
-        DFTRACER_CPP_FUNCTION_UPDATE (key, val); \
-        errno = flux_dft_saved_errno_;           \
-    } while (0)
 #endif
 
 /* Tier dispatch. FLUX_DFT_FN (MATCH) pastes to FLUX_DFT_FN_MATCH (), which is
@@ -156,40 +94,40 @@ class errno_keeper_t {
  * stays a valid statement wherever it appears.
  */
 #if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_QMANAGER
-#define FLUX_DFT_FN_QMANAGER() FLUX_DFT_FN_ENABLED_ ()
-#define FLUX_DFT_UPDATE_QMANAGER(key, val) FLUX_DFT_UPDATE_ENABLED_ (key, val)
+#define FLUX_DFT_FN_QMANAGER() DFTRACER_CPP_FUNCTION ()
+#define FLUX_DFT_UPDATE_QMANAGER(key, val) DFTRACER_CPP_FUNCTION_UPDATE (key, val)
 #else
 #define FLUX_DFT_FN_QMANAGER() ((void)0)
 #define FLUX_DFT_UPDATE_QMANAGER(key, val) ((void)0)
 #endif
 
 #if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_MATCH
-#define FLUX_DFT_FN_MATCH() FLUX_DFT_FN_ENABLED_ ()
-#define FLUX_DFT_UPDATE_MATCH(key, val) FLUX_DFT_UPDATE_ENABLED_ (key, val)
+#define FLUX_DFT_FN_MATCH() DFTRACER_CPP_FUNCTION ()
+#define FLUX_DFT_UPDATE_MATCH(key, val) DFTRACER_CPP_FUNCTION_UPDATE (key, val)
 #else
 #define FLUX_DFT_FN_MATCH() ((void)0)
 #define FLUX_DFT_UPDATE_MATCH(key, val) ((void)0)
 #endif
 
 #if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_GRAPH
-#define FLUX_DFT_FN_GRAPH() FLUX_DFT_FN_ENABLED_ ()
-#define FLUX_DFT_UPDATE_GRAPH(key, val) FLUX_DFT_UPDATE_ENABLED_ (key, val)
+#define FLUX_DFT_FN_GRAPH() DFTRACER_CPP_FUNCTION ()
+#define FLUX_DFT_UPDATE_GRAPH(key, val) DFTRACER_CPP_FUNCTION_UPDATE (key, val)
 #else
 #define FLUX_DFT_FN_GRAPH() ((void)0)
 #define FLUX_DFT_UPDATE_GRAPH(key, val) ((void)0)
 #endif
 
 #if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_TRAVERSE
-#define FLUX_DFT_FN_TRAVERSE() FLUX_DFT_FN_ENABLED_ ()
-#define FLUX_DFT_UPDATE_TRAVERSE(key, val) FLUX_DFT_UPDATE_ENABLED_ (key, val)
+#define FLUX_DFT_FN_TRAVERSE() DFTRACER_CPP_FUNCTION ()
+#define FLUX_DFT_UPDATE_TRAVERSE(key, val) DFTRACER_CPP_FUNCTION_UPDATE (key, val)
 #else
 #define FLUX_DFT_FN_TRAVERSE() ((void)0)
 #define FLUX_DFT_UPDATE_TRAVERSE(key, val) ((void)0)
 #endif
 
 #if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_PLANNER
-#define FLUX_DFT_FN_PLANNER() FLUX_DFT_FN_ENABLED_ ()
-#define FLUX_DFT_UPDATE_PLANNER(key, val) FLUX_DFT_UPDATE_ENABLED_ (key, val)
+#define FLUX_DFT_FN_PLANNER() DFTRACER_CPP_FUNCTION ()
+#define FLUX_DFT_UPDATE_PLANNER(key, val) DFTRACER_CPP_FUNCTION_UPDATE (key, val)
 #else
 #define FLUX_DFT_FN_PLANNER() ((void)0)
 #define FLUX_DFT_UPDATE_PLANNER(key, val) ((void)0)
