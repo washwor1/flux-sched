@@ -1239,8 +1239,6 @@ class queue_policy_base_t : public resource_model::queue_adapter_base_t {
 
     void sched_loop_span_open ()
     {
-        // dftracer calls may change errno; callers must not see that.
-        int saved_errno = errno;
         // Emit any span left open first: its metadata strings are reassigned
         // below, and DFTracer holds pointers to them until the span closes.
         m_sched_loop_span.reset ();
@@ -1253,20 +1251,17 @@ class queue_policy_base_t : public resource_model::queue_adapter_base_t {
         m_sched_loop_span->update ("comp", "cpu");
         m_sched_loop_span->update ("seq", m_sched_loop_seq.c_str ());
         m_sched_loop_span->update ("pending", m_sched_loop_pending.c_str ());
-        errno = saved_errno;
     }
 
     void sched_loop_span_close ()
     {
         if (!m_sched_loop_span)
             return;
-        int saved_errno = errno;
         int64_t end = real_monotonic_ns ();
         if (m_sched_loop_real_start >= 0 && end >= 0)
             m_sched_loop_real_ns = std::to_string (end - m_sched_loop_real_start);
         m_sched_loop_span->update ("real_ns", m_sched_loop_real_ns.c_str ());
         m_sched_loop_span.reset ();
-        errno = saved_errno;
     }
 
     // The strings are declared before the span so they are destroyed after it:
