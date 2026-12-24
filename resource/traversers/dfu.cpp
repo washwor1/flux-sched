@@ -26,6 +26,29 @@ using namespace Flux::Jobspec;
 // Global perf struct from schema
 extern struct match_perf_t perf;
 
+// Diagnostic: errno held clobbered, the value about to be replaced, at site.
+static void note_errno_rescue (int clobbered, const char *site)
+{
+    Flux::resource_model::perf.errno_rescue_in_traversal++;
+    Flux::resource_model::perf.errno_rescue_last_errno = clobbered;
+    Flux::resource_model::perf.errno_rescue_last_site = site;
+}
+
+uint64_t Flux::resource_model::errno_rescue_in_traversal_count ()
+{
+    return Flux::resource_model::perf.errno_rescue_in_traversal;
+}
+
+int Flux::resource_model::errno_rescue_last_errno ()
+{
+    return Flux::resource_model::perf.errno_rescue_last_errno;
+}
+
+const char *Flux::resource_model::errno_rescue_last_site ()
+{
+    return Flux::resource_model::perf.errno_rescue_last_site;
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // DFU Traverser Private API Definitions
 ////////////////////////////////////////////////////////////////////////////////
@@ -190,6 +213,8 @@ int dfu_traverser_t::schedule (Jobspec::Jobspec &jobspec,
                 // select.  The successful traversal above may have left any
                 // value in errno (library calls may set it on success), and
                 // callers tell busy from error by reading it, so set it again.
+                if (errno != EBUSY)
+                    note_errno_rescue (errno, "sat-select");
                 errno = EBUSY;
             }
             m_total_preorder += traverser->get_preorder_count ();
@@ -237,6 +262,8 @@ int dfu_traverser_t::schedule (Jobspec::Jobspec &jobspec,
                     traverser->update ();
                 } else {
                     // Busy but satisfiable, as above: set EBUSY again.
+                    if (errno != EBUSY)
+                        note_errno_rescue (errno, "orelse-sat-select");
                     errno = EBUSY;
                 }
             } else if (rc < 0) {
@@ -447,8 +474,11 @@ int dfu_traverser_t::run (Jobspec::Jobspec &jobspec,
     int saved_errno = errno;
     // returns 0 or -1
     int reset_rc = traverser->reset_exclusive_resource_types (exclusive_types);
-    if (rc < 0)
+    if (rc < 0) {
+        if (errno != saved_errno)
+            note_errno_rescue (errno, "traverser-run-tail");
         errno = saved_errno;
+    }
     rc += reset_rc;
 
     return rc;

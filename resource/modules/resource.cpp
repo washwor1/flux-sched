@@ -804,7 +804,7 @@ static void stat_request_cb (flux_t *h, flux_msg_handler_t *w, const flux_msg_t 
 
     if (flux_respond_pack (h,
                            msg,
-                           "{s:I s:I s:O s:f s:I s:I s:{s:O s:O}}",
+                           "{s:I s:I s:O s:f s:I s:I s:{s:O s:O} s:{s:I s:I s:i s:s}}",
                            "V",
                            num_vertices (ctx->db->resource_graph),
                            "E",
@@ -821,7 +821,16 @@ static void stat_request_cb (flux_t *h, flux_msg_handler_t *w, const flux_msg_t 
                            "succeeded",
                            match_succeeded,
                            "failed",
-                           match_failed)
+                           match_failed,
+                           "errno-rescue",
+                           "in-traversal",
+                           perf.errno_rescue_in_traversal,
+                           "post-run",
+                           perf.errno_rescue_post_run,
+                           "last-errno",
+                           perf.errno_rescue_last_errno,
+                           "last-site",
+                           perf.errno_rescue_last_site ? perf.errno_rescue_last_site : "")
         < 0) {
         flux_log_error (h, "%s: flux_respond_pack", __FUNCTION__);
     }
