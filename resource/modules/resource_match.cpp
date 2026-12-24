@@ -1390,13 +1390,19 @@ class errno_restorer_t {
         if (!m_saved)
             save ();
     }
+    // Diagnostic: if errno changed since save (), count it under site and
+    // set it back.
+    void check (const char *site)
+    {
+        if (m_saved && errno != m_errno) {
+            note_post_run_rescue (m_h, site, errno, m_errno, m_jobid);
+            errno = m_errno;
+        }
+    }
+    // Runs after the DFTracer span closes and the other locals are destroyed.
     ~errno_restorer_t ()
     {
-        if (!m_saved)
-            return;
-        if (errno != m_errno)
-            note_post_run_rescue (m_h, "run-match-exit", errno, m_errno, m_jobid);
-        errno = m_errno;
+        check ("run-match-dtors");
     }
 
    private:
@@ -1591,6 +1597,7 @@ static int run (std::shared_ptr<resource_ctx_t> &ctx,
 {
     int rc = -1;
     int saved_errno = 0;
+    bool parse_failed = false;
     try {
         Flux::Jobspec::Jobspec j{jstr};
         rc = ctx->traverser->run (j, ctx->writers, op, jobid, at);
@@ -1598,6 +1605,7 @@ static int run (std::shared_ptr<resource_ctx_t> &ctx,
         saved_errno = errno;
     } catch (const Flux::Jobspec::parse_error &e) {
         saved_errno = EINVAL;
+        parse_failed = true;
         if (errp && e.what ()) {
             int n = snprintf (errp->text, sizeof (errp->text), "%s", e.what ());
             if (n > (int)sizeof (errp->text))
@@ -1605,7 +1613,8 @@ static int run (std::shared_ptr<resource_ctx_t> &ctx,
         }
     }
     if (rc < 0) {
-        if (errno != saved_errno)
+        // EINVAL from a parse error is set here, not rescued.
+        if (!parse_failed && errno != saved_errno)
             note_post_run_rescue (ctx->h, "jobspec-dtor", errno, saved_errno, jobid);
         errno = saved_errno;
     }
@@ -1776,8 +1785,11 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
     }
 
 done:
-    if (rc < 0)
+    if (rc < 0) {
         errno_guard.save_once ();
+        // The clock read, perf update and logging since save ().
+        errno_guard.check ("run-match-tail");
+    }
     return rc;
 }
 
