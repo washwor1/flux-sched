@@ -185,6 +185,12 @@ int dfu_traverser_t::schedule (Jobspec::Jobspec &jobspec,
                     errno = ENODEV;
                 }
                 traverser->update ();
+            } else {
+                // Busy now but satisfiable: rc is still -1 from the first
+                // select.  The successful traversal above may have left any
+                // value in errno (library calls may set it on success), and
+                // callers tell busy from error by reading it, so set it again.
+                errno = EBUSY;
             }
             m_total_preorder += traverser->get_preorder_count ();
             m_total_postorder += traverser->get_postorder_count ();
@@ -229,6 +235,9 @@ int dfu_traverser_t::schedule (Jobspec::Jobspec &jobspec,
                         errno = ENODEV;
                     }
                     traverser->update ();
+                } else {
+                    // Busy but satisfiable, as above: set EBUSY again.
+                    errno = EBUSY;
                 }
             } else if (rc < 0) {
                 m_total_preorder += traverser->get_preorder_count ();
@@ -433,8 +442,14 @@ int dfu_traverser_t::run (Jobspec::Jobspec &jobspec,
         // returns 0 or -1
         rc = traverser->update (root, writers, meta);
     }
+    // Keep the errno that explains a failed match across the reset below,
+    // which allocates and so may leave a different value behind.
+    int saved_errno = errno;
     // returns 0 or -1
-    rc += traverser->reset_exclusive_resource_types (exclusive_types);
+    int reset_rc = traverser->reset_exclusive_resource_types (exclusive_types);
+    if (rc < 0)
+        errno = saved_errno;
+    rc += reset_rc;
 
     return rc;
 }

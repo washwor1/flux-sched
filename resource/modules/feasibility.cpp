@@ -220,12 +220,15 @@ static void feasibility_request_cb (flux_t *h,
     }
     error.text[0] = '\0';
     if (run_match (ctx, -1, "satisfiability", js_str, &now, &at, &overhead, R, &error) < 0) {
-        if (errno == ENODEV)
+        // Building errmsg allocates; save errno first.
+        saved_errno = errno;
+        if (saved_errno == ENODEV)
             errmsg = "Unsatisfiable request";
         else {
             errmsg = "Internal match error: ";
             errmsg += error.text;
         }
+        errno = saved_errno;
         goto error_memfree;
     }
     free ((void *)js_str);
