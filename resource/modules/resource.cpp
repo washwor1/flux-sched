@@ -403,16 +403,18 @@ static void match_request_cb (flux_t *h, flux_msg_handler_t *w, const flux_msg_t
         goto error;
     }
     if (run_match (ctx, jobid, cmd, js_str, &now, &at, &overhead, R, NULL) < 0) {
-        if (errno != EBUSY && errno != ENODEV)
+        int match_errno = errno;
+        if (match_errno != EBUSY && match_errno != ENODEV)
             flux_log_error (ctx->h,
                             "%s: match failed due to match error (id=%jd)",
                             __FUNCTION__,
                             (intmax_t)jobid);
         // The resources couldn't be allocated *or reserved*
         // Kicking back to qmanager, remove from tracking
-        if (errno == EBUSY) {
+        if (match_errno == EBUSY) {
             ctx->jobs.erase (jobid);
         }
+        errno = match_errno;
         goto error;
     }
 
@@ -492,17 +494,19 @@ static void match_multi_request_cb (flux_t *h,
             goto error;
         }
         if (run_match (ctx, jobid, cmd, jobspec_str, &now, &at, &overhead, R, NULL) < 0) {
-            if (errno != EBUSY && errno != ENODEV)
+            int match_errno = errno;
+            if (match_errno != EBUSY && match_errno != ENODEV)
                 flux_log_error (ctx->h,
                                 "%s: match failed due to match error (id=%jd)",
                                 __FUNCTION__,
                                 static_cast<intmax_t> (jobid));
             // The resources couldn't be allocated *or reserved*
             // Kicking back to qmanager, remove from tracking
-            if (errno == EBUSY) {
+            if (match_errno == EBUSY) {
                 ctx->jobs.erase (jobid);
             }
             free (jobspec_str);
+            errno = match_errno;
             goto error;
         }
 

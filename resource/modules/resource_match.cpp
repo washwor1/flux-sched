@@ -1322,6 +1322,41 @@ done:
 // Request Handler Routines
 ////////////////////////////////////////////////////////////////////////////////
 
+namespace {
+
+/* Callers of run_match () read errno to tell a busy request (EBUSY) from an
+ * unsatisfiable one (ENODEV) and from an error.  run_match () does more work
+ * after the traverser has set errno -- a clock read, perf bookkeeping, and
+ * the destructors of its locals -- and any of it may leave a different value
+ * behind.  This guard holds the errno saved on a failure path and sets it
+ * again when it is destroyed.  Declare it before every other local so it is
+ * destroyed last.
+ */
+class errno_restorer_t {
+   public:
+    void save ()
+    {
+        m_errno = errno;
+        m_saved = true;
+    }
+    void save_once ()
+    {
+        if (!m_saved)
+            save ();
+    }
+    ~errno_restorer_t ()
+    {
+        if (m_saved)
+            errno = m_errno;
+    }
+
+   private:
+    int m_errno = 0;
+    bool m_saved = false;
+};
+
+}  // namespace
+
 static void update_match_perf (double elapsed, int64_t jobid, bool match_success)
 {
     if (match_success)
@@ -1504,17 +1539,22 @@ static int run (std::shared_ptr<resource_ctx_t> &ctx,
                 flux_error_t *errp)
 {
     int rc = -1;
+    int saved_errno = 0;
     try {
         Flux::Jobspec::Jobspec j{jstr};
         rc = ctx->traverser->run (j, ctx->writers, op, jobid, at);
+        // Destroying the jobspec frees memory; keep the traverser's errno.
+        saved_errno = errno;
     } catch (const Flux::Jobspec::parse_error &e) {
-        errno = EINVAL;
+        saved_errno = EINVAL;
         if (errp && e.what ()) {
             int n = snprintf (errp->text, sizeof (errp->text), "%s", e.what ());
             if (n > (int)sizeof (errp->text))
                 errp->text[sizeof (errp->text) - 2] = '+';
         }
     }
+    if (rc < 0)
+        errno = saved_errno;
 
     return rc;
 }
@@ -1598,6 +1638,9 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
     // DFTracer retains the value pointer until the function span closes, so the
     // string must outlive the annotation object.  Construct it first: locals
     // are destroyed in reverse order, leaving it valid through span teardown.
+    // The errno guard comes before everything, so it is destroyed after the
+    // span closes.
+    errno_restorer_t errno_guard;
 #if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_MATCH
     std::string jobid_metadata = std::to_string (jobid);
     // Filled in only on success, below; declared here for the same lifetime
@@ -1628,6 +1671,7 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
     epoch = std::chrono::duration_cast<std::chrono::seconds> (start.time_since_epoch ());
     *at = *now = epoch.count ();
     if ((rc = run (ctx, jobid, op, jstr, at, errp)) < 0) {
+        errno_guard.save ();
         elapsed = std::chrono::system_clock::now () - start;
         *overhead = elapsed.count ();
         update_match_perf (*overhead, jobid, false);
@@ -1665,6 +1709,8 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
     }
 
 done:
+    if (rc < 0)
+        errno_guard.save_once ();
     return rc;
 }
 
