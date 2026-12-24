@@ -1719,6 +1719,7 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
     if (!match_op_valid (op)) {
         rc = -1;
         errno = EINVAL;
+        errno_guard.save ();
         flux_log (ctx->h, LOG_ERR, "%s: unknown cmd: %s", __FUNCTION__, cmd);
         goto done;
     }
@@ -1742,6 +1743,7 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
         goto done;
     }
     if ((rc = ctx->writers->emit (o)) < 0) {
+        errno_guard.save ();
         flux_log_error (ctx->h, "%s: writer can't emit", __FUNCTION__);
         goto done;
     }
@@ -1764,6 +1766,7 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
     if (op != match_op_t::MATCH_SATISFIABILITY && op != match_op_t::MATCH_WITHOUT_ALLOCATING
         && op != match_op_t::MATCH_WITHOUT_ALLOCATING_FUTURE) {
         if ((rc = track_schedule_info (ctx, jobid, rsv, *at, jstr, o, *overhead)) != 0) {
+            errno_guard.save ();
             flux_log_error (ctx->h,
                             "%s: can't add job info (id=%jd)",
                             __FUNCTION__,

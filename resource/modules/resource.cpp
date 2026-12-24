@@ -506,8 +506,9 @@ static void match_multi_request_cb (flux_t *h,
                 ctx->jobs.erase (jobid);
             }
             free (jobspec_str);
-            errno = match_errno;
-            goto error;
+            // Leaving the loop destroys R; reply with the copy.
+            saved_errno = match_errno;
+            goto respond_error;
         }
 
         free (jobspec_str);
@@ -534,11 +535,12 @@ static void match_multi_request_cb (flux_t *h,
     jobid = 0;
 error:
     saved_errno = errno;
+respond_error:
     // jobs is borrowed from msg, no need to decref
-    errno = saved_errno;
+    // Building errmsg allocates; reply with the saved errno.
     if (jobid != 0)
         errmsg += "jobid=" + std::to_string (jobid);
-    if (flux_respond_error (h, msg, errno, !errmsg.empty () ? errmsg.c_str () : nullptr) < 0)
+    if (flux_respond_error (h, msg, saved_errno, !errmsg.empty () ? errmsg.c_str () : nullptr) < 0)
         flux_log_error (h, "%s: flux_respond_error", __FUNCTION__);
 }
 
