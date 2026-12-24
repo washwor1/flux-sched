@@ -250,6 +250,23 @@ class dfu_traverser_t {
     std::shared_ptr<detail::dfu_impl_t> traverser;
 };
 
+/* errno-rescue diagnostics, for callers that cannot include perf_data.hpp
+ * (resource-query has its own match_perf_t). The traverser counts every
+ * failed match whose errno it found changed before setting it again.
+ */
+uint64_t errno_rescue_in_traversal_count ();
+int errno_rescue_last_errno ();
+const char *errno_rescue_last_site ();
+
+/* Log only the first 16 rescues and then every power of two, so a source
+ * that clobbers errno on every call cannot flood the log; the count in each
+ * line keeps the total.
+ */
+inline bool errno_rescue_should_log (uint64_t count)
+{
+    return count <= 16 || (count & (count - 1)) == 0;
+}
+
 }  // namespace resource_model
 }  // namespace Flux
 

@@ -16,6 +16,8 @@ extern "C" {
 }
 
 #include <sys/time.h>
+#include <cstdlib>
+#include <cstring>
 #include "command.hpp"
 #include <readers/resource_reader_factory.hpp>
 #include "src/common/dftracer_annotation.hpp"
@@ -264,6 +266,7 @@ static int run_match (std::shared_ptr<detail::resource_query_t> &ctx,
 
     jobspec_in.close ();
 
+    uint64_t rescues = errno_rescue_in_traversal_count ();
     rc = detail::reapi_cli_t::match_allocate (ctx.get (),
                                               match_op,
                                               jobspec,
@@ -280,6 +283,15 @@ static int run_match (std::shared_ptr<detail::resource_query_t> &ctx,
         if (errno == ENODEV || errno == ENOENT)
             sat = false;
     }
+
+    // Diagnostic, opt-in so stderr stays unchanged for existing tests.
+    // After the errno checks above, which it must not disturb.
+    if (errno_rescue_in_traversal_count () != rescues && getenv ("FLUXION_ERRNO_RESCUE_REPORT")
+        && errno_rescue_should_log (errno_rescue_in_traversal_count ()))
+        std::cerr << "errno-rescue: stage=in-traversal site=" << errno_rescue_last_site ()
+                  << " errno=" << errno_rescue_last_errno () << " ("
+                  << strerror (errno_rescue_last_errno ()) << ") jobid=" << jobid
+                  << " count=" << errno_rescue_in_traversal_count () << std::endl;
 
     if (detail::reapi_cli_t::get_err_message () != "") {
         std::cerr << detail::reapi_cli_t::get_err_message ();

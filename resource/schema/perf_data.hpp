@@ -60,6 +60,15 @@ struct match_perf_t {
     perf_stats succeeded;
     perf_stats failed;
     int64_t tmp_iter_count = -1;
+    /* errno-rescue diagnostics: how often the errno of a failed match had
+     * been changed before Fluxion set it again or restored it. in_traversal
+     * is counted by the traverser, post_run by the resource module's
+     * run_match (). Not reset by stats-clear.
+     */
+    uint64_t errno_rescue_in_traversal = 0;
+    uint64_t errno_rescue_post_run = 0;
+    int errno_rescue_last_errno = 0;         /* value found before the rescue */
+    const char *errno_rescue_last_site = ""; /* where it was found */
 };
 
 extern struct match_perf_t perf;

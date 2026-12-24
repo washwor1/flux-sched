@@ -22,6 +22,7 @@ extern "C" {
 #include <sstream>
 #include <string>
 #include <cerrno>
+#include <cstring>
 #include <map>
 #include <cinttypes>
 #include <chrono>
@@ -1322,6 +1323,48 @@ done:
 // Request Handler Routines
 ////////////////////////////////////////////////////////////////////////////////
 
+/* Diagnostic: count and log (LOG_WARNING, rate-limited) one rescued errno.
+ * stage is "in-traversal" (counted by the traverser) or "post-run" (counted
+ * here). The fixed "errno-rescue:" prefix is for grep. Never LOG_ERR: a
+ * rescue is not an error, and harnesses treat .err lines as fatal.
+ */
+static void log_errno_rescue (flux_t *h,
+                              const char *stage,
+                              const char *site,
+                              int clobbered,
+                              int restored,
+                              int64_t jobid,
+                              uint64_t count)
+{
+    if (!h || !errno_rescue_should_log (count))
+        return;
+    int saved_errno = errno;
+    flux_log (h,
+              LOG_WARNING,
+              "errno-rescue: stage=%s site=%s errno=%d (%s) restored=%d (%s) jobid=%jd count=%ju",
+              stage,
+              site ? site : "",
+              clobbered,
+              strerror (clobbered),
+              restored,
+              strerror (restored),
+              static_cast<intmax_t> (jobid),
+              static_cast<uintmax_t> (count));
+    errno = saved_errno;
+}
+
+static void note_post_run_rescue (flux_t *h,
+                                  const char *site,
+                                  int clobbered,
+                                  int restored,
+                                  int64_t jobid)
+{
+    perf.errno_rescue_post_run++;
+    perf.errno_rescue_last_errno = clobbered;
+    perf.errno_rescue_last_site = site;
+    log_errno_rescue (h, "post-run", site, clobbered, restored, jobid, perf.errno_rescue_post_run);
+}
+
 namespace {
 
 /* Callers of run_match () read errno to tell a busy request (EBUSY) from an
@@ -1334,6 +1377,9 @@ namespace {
  */
 class errno_restorer_t {
    public:
+    errno_restorer_t (flux_t *h, int64_t jobid) : m_h (h), m_jobid (jobid)
+    {
+    }
     void save ()
     {
         m_errno = errno;
@@ -1346,11 +1392,16 @@ class errno_restorer_t {
     }
     ~errno_restorer_t ()
     {
-        if (m_saved)
-            errno = m_errno;
+        if (!m_saved)
+            return;
+        if (errno != m_errno)
+            note_post_run_rescue (m_h, "run-match-exit", errno, m_errno, m_jobid);
+        errno = m_errno;
     }
 
    private:
+    flux_t *m_h = nullptr;
+    int64_t m_jobid = -1;
     int m_errno = 0;
     bool m_saved = false;
 };
@@ -1553,8 +1604,11 @@ static int run (std::shared_ptr<resource_ctx_t> &ctx,
                 errp->text[sizeof (errp->text) - 2] = '+';
         }
     }
-    if (rc < 0)
+    if (rc < 0) {
+        if (errno != saved_errno)
+            note_post_run_rescue (ctx->h, "jobspec-dtor", errno, saved_errno, jobid);
         errno = saved_errno;
+    }
 
     return rc;
 }
@@ -1640,7 +1694,7 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
     // are destroyed in reverse order, leaving it valid through span teardown.
     // The errno guard comes before everything, so it is destroyed after the
     // span closes.
-    errno_restorer_t errno_guard;
+    errno_restorer_t errno_guard (ctx->h, jobid);
 #if DFTRACER_ANNOTATION_LEVEL >= FLUX_DFT_LEVEL_MATCH
     std::string jobid_metadata = std::to_string (jobid);
     // Filled in only on success, below; declared here for the same lifetime
@@ -1658,6 +1712,7 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
     std::chrono::duration<double> elapsed;
     std::chrono::duration<int64_t> epoch;
     bool rsv = false;
+    uint64_t rescues = 0;
 
     start = std::chrono::system_clock::now ();
     match_op_t op = match_op_from_string (cmd);
@@ -1670,8 +1725,17 @@ int run_match (std::shared_ptr<resource_ctx_t> &ctx,
 
     epoch = std::chrono::duration_cast<std::chrono::seconds> (start.time_since_epoch ());
     *at = *now = epoch.count ();
+    rescues = perf.errno_rescue_in_traversal;
     if ((rc = run (ctx, jobid, op, jstr, at, errp)) < 0) {
         errno_guard.save ();
+        if (perf.errno_rescue_in_traversal != rescues)
+            log_errno_rescue (ctx->h,
+                              "in-traversal",
+                              perf.errno_rescue_last_site,
+                              perf.errno_rescue_last_errno,
+                              errno,
+                              jobid,
+                              perf.errno_rescue_in_traversal);
         elapsed = std::chrono::system_clock::now () - start;
         *overhead = elapsed.count ();
         update_match_perf (*overhead, jobid, false);
