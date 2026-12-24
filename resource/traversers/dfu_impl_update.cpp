@@ -851,7 +851,14 @@ int dfu_impl_t::update (vtx_t root, std::shared_ptr<match_writers_t> &writers, j
         }
     }
 
-    return (rc > 0) ? 0 : -1;
+    if (rc <= 0) {
+        // upd_dfv () returns a count of updated vertices and sets no errno.
+        // Nothing was updated under root: set errno rather than return -1
+        // with whatever value the traversal left behind.
+        errno = EINVAL;
+        return -1;
+    }
+    return 0;
 }
 
 int dfu_impl_t::update ()
