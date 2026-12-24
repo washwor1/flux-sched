@@ -84,6 +84,7 @@ set(ALL_TESTS
   t3041-jgf-shorthand-load-format.t
   t3042-storage-node.t
   t3044-resource-rabbit-cancel.t
+  t3045-resource-match-errno.t
   t3300-system-dontblock.t
   t3301-system-latestart.t
   t4000-match-params.t
@@ -119,6 +120,11 @@ foreach(test ${ALL_TESTS})
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/${test} -v
     )
 endforeach()
+
+# LD_PRELOAD shim for t3045: leaves errno set after successful allocations.
+add_library(errno-clobber MODULE errno-clobber/errno_clobber.c)
+set_target_properties(errno-clobber PROPERTIES PREFIX "")
+target_link_libraries(errno-clobber PRIVATE ${CMAKE_DL_LIBS})
 
 add_custom_target(recheck
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
